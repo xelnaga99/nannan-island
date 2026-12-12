@@ -2539,6 +2539,7 @@ var CFG = window.NANNAN_CONFIG || {};
   canvas.addEventListener("pointerup", function (ev) {
     if (Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
     if (typeof boardHit === "function" && boardHit(ev)) return;
+    if (typeof arcadeHit === "function" && arcadeHit(ev)) return;
     var hitId = pickPin(ev);
     if (hitId) openHotspot(hitId);
   });
@@ -3899,8 +3900,8 @@ var CFG = window.NANNAN_CONFIG || {};
   })();
 
   // ---------- 22. 遊戲：楠楠島任務（尋寶打卡／投籃／遲到衝刺） ----------
-  var MS = { treasure: {}, hoops: 0, rush: 0 }, treasureOn = false;
-  try { var rawMs = localStorage.getItem("nannan-missions"); if (rawMs) { var oMs = JSON.parse(rawMs); MS.treasure = oMs.treasure || {}; MS.hoops = oMs.hoops || 0; MS.rush = oMs.rush || 0; } } catch (eMs) {}
+  var MS = { treasure: {}, hoops: 0, rush: 0, tank: 0, bomb: 0 }, treasureOn = false;
+  try { var rawMs = localStorage.getItem("nannan-missions"); if (rawMs) { var oMs = JSON.parse(rawMs); MS.treasure = oMs.treasure || {}; MS.hoops = oMs.hoops || 0; MS.rush = oMs.rush || 0; MS.tank = oMs.tank || 0; MS.bomb = oMs.bomb || 0; } } catch (eMs) {}
   function saveMS() { try { localStorage.setItem("nannan-missions", JSON.stringify(MS)); } catch (e) {} }
   var TREASURE_IDS = hotspots.filter(function (h) { return h.id !== "events"; }).map(function (h) { return h.id; });
   function treasureCount() { return TREASURE_IDS.filter(function (id) { return MS.treasure[id]; }).length; }
@@ -3965,7 +3966,7 @@ var CFG = window.NANNAN_CONFIG || {};
         return;
       }
       clearTimeout(timer);
-      MS.treasure = {}; MS.hoops = 0; MS.rush = 0; saveMS();
+      MS.treasure = {}; MS.hoops = 0; MS.rush = 0; MS.tank = 0; MS.bomb = 0; saveMS();
       treasureOn = false; updateChip();
       toast("任務已重新開始，再玩一次吧！");
       after();
@@ -3990,6 +3991,8 @@ var CFG = window.NANNAN_CONFIG || {};
     mission("📍", "尋寶打卡", "走訪 6 個專班／科別，讀完介紹並答對題目就能打卡。進度 " + n + "/" + tot, n >= tot, n >= tot ? "再逛逛" : "開始尋寶", function () { gmMis.hidden = true; treasureOn = true; updateChip(); toast("點地圖上的專班圖示，讀完介紹後按「打卡答題」"); });
     mission("🏀", "光電球場投籃", "30 秒內在綠色區間按下投籃，投進 6 球過關。最佳：" + MS.hoops + " 球", MS.hoops >= 6, "開始投籃", function () { gmMis.hidden = true; startHoops(); });
     mission("🏃", "遲到衝刺", "開學日 7:50！在時間內跑進教室，小心來往車輛，被撞到會扣 5 秒。", MS.rush >= 1, "開始衝刺", function () { gmMis.hidden = true; pick.rush = true; openPicker(true); });
+    mission("🎖", "坦克大戰（加分）", "街機小遊戲：守住「楠」字徽章，消滅敵方坦克。不影響通行證。最高通關：第 " + MS.tank + " 關", MS.tank >= 1, "去玩玩", function () { gmMis.hidden = true; openTank(); });
+    mission("💣", "楠楠爆爆（加分）", "街機小遊戲：放炸彈炸開磚牆，打贏 3 位電腦對手。不影響通行證。累計獲勝：" + (MS.bomb || 0) + " 次", MS.bomb >= 1, "去玩玩", function () { gmMis.hidden = true; openBomb(); });
     var row = mk("div", "gm-row", "", card);
     if (allDone()) { var pb = mk("button", "gm-btn", "🎫 領取通行證", row); pb.type = "button"; pb.addEventListener("click", function () { gmMis.hidden = true; showPass(); }); }
     if (allDone()) addRestartBtn(row, openMissions);
@@ -4235,7 +4238,7 @@ var CFG = window.NANNAN_CONFIG || {};
       c.fillStyle = "#1d3347"; c.font = "15px sans-serif"; c.fillText(names[i].replace(/ \(.*\)/, ""), cx, cy + 52);
     }
     c.fillStyle = "#1d3347"; c.font = "18px sans-serif"; c.textAlign = "left";
-    c.fillText("🏀 投籃最佳 " + MS.hoops + " 球　🏃 遲到衝刺 " + "★".repeat(MS.rush), 560, 262);
+    c.fillText("🏀 投籃最佳 " + MS.hoops + " 球　🏃 遲到衝刺 " + "★".repeat(MS.rush) + (MS.tank ? "　🎖 坦克第" + MS.tank + "關" : ""), 560, 262);
     c.textAlign = "center"; c.fillStyle = "#ba533c"; c.font = "bold 24px sans-serif"; c.fillText("歡迎加入楠梓高中！", 400, 410);
     c.fillStyle = "#6a7480"; c.font = "16px sans-serif"; c.fillText(new Date().toLocaleDateString("zh-TW"), 400, 440);
     var row = mk("div", "gm-row", "", card);
@@ -4889,6 +4892,759 @@ var CFG = window.NANNAN_CONFIG || {};
     gmBoard.hidden = false;
     bdUpdateLeft();
     SCHOOLS.forEach(function (s) { bdDraw(s.k); });
+  }
+
+  // ---------- 26. 楠楠坦克大戰（街機小遊戲） ----------
+  // 守住學校徽章，消滅 20 輛敵方坦克。鍵盤：方向鍵／WASD 移動，空白鍵／J 開火；手機用畫面上的按鈕。
+  var TK_MAPS = [
+    [".............", ".B.B.B.B.B.B.", ".B.B.B.B.B.B.", ".B.B.BSB.B.B.", ".B.B.B.B.B.B.", ".B.B.B.B.B.B.", "S...B...B...S", ".B.B.BBB.B.B.", ".B.B.B.B.B.B.", ".B.B.B.B.B.B.", ".B.B.B.B.B.B.", ".B.B.BBB.B.B.", ".....BEB....."],
+    [".............", ".B.B.SSS.B.B.", ".B.B.....B.B.", ".B.BBB.BBB.B.", ".B.........B.", "...WW...WW...", "SB.WW.B.WW.BS", "...WW...WW...", ".B.........B.", ".B.BBB.BBB.B.", ".B.B.....B.B.", ".B.B.BBB.B.B.", ".....BEB....."],
+    [".............", ".BBB.....BBB.", ".B...S.S...B.", ".B.B.....B.B.", "...BBSSSBB...", "SS.........SS", "...BB...BB...", "WW.B.BBB.B.WW", "...B.....B...", ".B.B.SSS.B.B.", ".B...BBB...B.", ".BBB.BBB.BBB.", ".....BEB....."]
+  ];
+  var TK_MIX = [[14, 4, 2, 0], [10, 4, 3, 3], [6, 5, 4, 5]]; // 每關：一般／快速／強力／重甲 的數量
+  var TK_DX = [0, 1, 0, -1], TK_DY = [-1, 0, 1, 0];
+  var TK_KEY = { ArrowUp: 0, KeyW: 0, ArrowRight: 1, KeyD: 1, ArrowDown: 2, KeyS: 2, ArrowLeft: 3, KeyA: 3 };
+  var tk = null, tkRaf = 0, tkAC = null, tkMute = false;
+  var gmTank = mk("div", "gm-overlay", "", document.body); gmTank.hidden = true;
+
+  function tkBeep(f, d, type, vol, slide) {
+    if (tkMute) return;
+    try {
+      if (!tkAC) { var A = window.AudioContext || window.webkitAudioContext; if (!A) return; tkAC = new A(); }
+      if (tkAC.state === "suspended") tkAC.resume();
+      var o = tkAC.createOscillator(), g = tkAC.createGain(), t = tkAC.currentTime;
+      o.type = type || "square"; o.frequency.setValueAtTime(f, t);
+      if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, slide), t + d);
+      g.gain.setValueAtTime(vol || 0.05, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+      o.connect(g); g.connect(tkAC.destination); o.start(t); o.stop(t + d + 0.02);
+    } catch (e) {}
+  }
+
+  function tkLoadStage(n) {
+    var map = TK_MAPS[n], grid = [], r, c, ch, rr, cc;
+    for (r = 0; r < 26; r++) { grid.push([]); for (c = 0; c < 26; c++) grid[r].push(0); }
+    for (r = 0; r < 13; r++) for (c = 0; c < 13; c++) {
+      ch = map[r].charAt(c); var v = ch === "B" ? 1 : ch === "S" ? 2 : ch === "W" ? 3 : ch === "E" ? 4 : 0;
+      if (!v) continue;
+      for (rr = 0; rr < 2; rr++) for (cc = 0; cc < 2; cc++) grid[r * 2 + rr][c * 2 + cc] = v;
+    }
+    var q = [], mix = TK_MIX[n], t, i;
+    for (t = 0; t < 4; t++) for (i = 0; i < mix[t]; i++) q.push(t);
+    return { grid: grid, queue: shuffle(q) };
+  }
+  function tkSolidAt(grid, x, y) { // 以像素座標查格子；出界視為牆
+    var c = Math.floor(x / 8), r = Math.floor(y / 8);
+    if (c < 0 || r < 0 || c > 25 || r > 25) return 2;
+    return grid[r][c];
+  }
+  function tkBlocked(g, tank, x, y) {
+    var c0 = Math.floor(x / 8), c1 = Math.floor((x + 15.99) / 8), r0 = Math.floor(y / 8), r1 = Math.floor((y + 15.99) / 8), r, c;
+    if (x < 0 || y < 0 || x > 192 || y > 192) return true;
+    for (r = r0; r <= r1; r++) for (c = c0; c <= c1; c++) if (g.grid[r][c]) return true;
+    var all = g.enemies.concat(g.player && g.player.alive ? [g.player] : []), i, o;
+    for (i = 0; i < all.length; i++) {
+      o = all[i]; if (o === tank || o.spawn > 0) continue;
+      if (Math.abs(o.x - x) < 15.5 && Math.abs(o.y - y) < 15.5) return true;
+    }
+    return false;
+  }
+  function tkMove(g, tank, dir, dist) {
+    if (tank.dir !== dir) {
+      // 轉向時把另一軸對齊 8 像素格線（讓坦克容易鑽進窄路）
+      if (dir % 2 === 0) tank.x = Math.round(tank.x / 8) * 8; else tank.y = Math.round(tank.y / 8) * 8;
+      tank.dir = dir;
+    }
+    var moved = 0;
+    while (dist > 0) {
+      var s = Math.min(1, dist), nx = tank.x + TK_DX[dir] * s, ny = tank.y + TK_DY[dir] * s;
+      if (tkBlocked(g, tank, nx, ny)) return moved > 0 ? moved : -1;
+      tank.x = nx; tank.y = ny; moved += s; dist -= s;
+    }
+    tank.trk = (tank.trk || 0) + moved;
+    return moved;
+  }
+  function tkFire(g, tank, own) {
+    if (tank.bul) return false;
+    var cx = tank.x + 8, cy = tank.y + 8, b = { x: cx + TK_DX[tank.dir] * 8, y: cy + TK_DY[tank.dir] * 8, dir: tank.dir, own: own, sp: tank.bsp || 110, tank: tank };
+    g.bullets.push(b); tank.bul = b;
+    if (own === "p") tkBeep(880, 0.07, "square", 0.04, 440);
+    return true;
+  }
+  function tkBoom(g, x, y, big) { g.fx.push({ x: x, y: y, t: 0, big: !!big }); }
+
+  function tkStep(g, dt) {
+    var p = g.player, i, j, b, e;
+    if (g.state === "ready") { g.t -= dt; if (g.t <= 0) g.state = "play"; return; }
+    if (g.state !== "play") { for (i = 0; i < g.fx.length; i++) g.fx[i].t += dt; return; }
+    g.time += dt;
+    // 玩家
+    if (p.alive) {
+      p.inv = Math.max(0, p.inv - dt);
+      var d = tk.stack.length ? tk.stack[tk.stack.length - 1] : -1;
+      if (d >= 0) tkMove(g, p, d, 50 * dt);
+      if (tk.fire) tkFire(g, p, "p");
+    } else if (g.lives > 0) {
+      p.respawn -= dt;
+      if (p.respawn <= 0) {
+        p.x = 64; p.y = 192; p.dir = 0; p.alive = true; p.inv = 3; p.bul = null;
+        if (tkBlocked(g, p, p.x, p.y)) { // 出生點被占住：把擋路的敵人炸掉
+          for (i = 0; i < g.enemies.length; i++) if (Math.abs(g.enemies[i].x - p.x) < 16 && Math.abs(g.enemies[i].y - p.y) < 16) { tkBoom(g, g.enemies[i].x + 8, g.enemies[i].y + 8, true); g.enemies.splice(i, 1); break; }
+        }
+      }
+    }
+    // 敵人出生
+    g.spawnT -= dt;
+    if (g.spawnT <= 0 && g.queue.length && g.enemies.length < 4) {
+      var spots = [0, 96, 192], k = g.spawnIdx++ % 3, sx = spots[k], free = true;
+      for (i = 0; i < g.enemies.length; i++) if (Math.abs(g.enemies[i].x - sx) < 16 && g.enemies[i].y < 16) free = false;
+      if (p.alive && Math.abs(p.x - sx) < 16 && p.y < 16) free = false;
+      if (free) {
+        var ty = g.queue.shift();
+        g.enemies.push({ x: sx, y: 0, dir: 2, type: ty, hp: ty === 3 ? 4 : 1, sp: ty === 1 ? 52 : 30, bsp: ty === 2 ? 150 : 100, spawn: 1, turn: 0, fireT: 1.0 + Math.random(), bul: null, trk: 0 });
+        g.spawnT = 2.4;
+      } else g.spawnT = 0.5;
+    }
+    // 敵人行動
+    for (i = 0; i < g.enemies.length; i++) {
+      e = g.enemies[i];
+      if (e.spawn > 0) { e.spawn -= dt; continue; }
+      e.turn -= dt; e.fireT -= dt;
+      if (e.turn <= 0) {
+        var r = Math.random();
+        e.want = r < 0.32 ? 2 : r < 0.5 ? (e.x < 96 ? 1 : 3) : Math.floor(Math.random() * 4);
+        e.turn = 0.6 + Math.random() * 1.8;
+      }
+      var res = tkMove(g, e, e.want === undefined ? 2 : e.want, e.sp * dt);
+      if (res < 0) { e.turn = Math.min(e.turn, 0.1 + Math.random() * 0.3); if (Math.random() < 0.7) e.want = Math.floor(Math.random() * 4); }
+      if (e.fireT <= 0) { tkFire(g, e, "e"); e.fireT = 1.0 + Math.random() * 1.8; }
+    }
+    // 子彈
+    for (i = g.bullets.length - 1; i >= 0; i--) {
+      b = g.bullets[i];
+      var left = b.sp * dt, dead = false;
+      while (left > 0 && !dead) {
+        var st = Math.min(2, left); left -= st;
+        b.x += TK_DX[b.dir] * st; b.y += TK_DY[b.dir] * st;
+        if (b.x < 0 || b.y < 0 || b.x > 208 || b.y > 208) { dead = true; tkBoom(g, Math.max(0, Math.min(208, b.x)), Math.max(0, Math.min(208, b.y)), false); break; }
+        // 與地形碰撞：沿著垂直方向取 6 像素寬
+        var hit = 0, perpX = b.dir % 2 === 0, o, cells = [];
+        for (o = -3; o <= 2; o += 2.5) {
+          var qx = perpX ? b.x + o : b.x, qy = perpX ? b.y : b.y + o, cc = Math.floor(qx / 8), rr = Math.floor(qy / 8);
+          if (cc < 0 || rr < 0 || cc > 25 || rr > 25) continue;
+          var v = g.grid[rr][cc];
+          if (v === 1) { cells.push([rr, cc]); hit = Math.max(hit, 1); } else if (v === 2) hit = 2; else if (v === 4) { hit = b.own === "e" ? 4 : 2; }
+        }
+        if (hit) {
+          dead = true;
+          if (hit === 4) { if (g.baseAlive) { g.baseHp--; tkBeep(180, 0.15, "sawtooth", 0.07, 70); if (g.baseHp <= 0) { g.baseAlive = false; tkBoom(g, 104, 200, true); tkBeep(120, 0.6, "sawtooth", 0.08, 40); tkEnd(g, false); } } }
+          else if (hit === 1) { for (j = 0; j < cells.length; j++) g.grid[cells[j][0]][cells[j][1]] = 0; tkBeep(200, 0.05, "square", 0.03, 120); }
+          else { tkBeep(300, 0.04, "square", 0.03); }
+          tkBoom(g, b.x, b.y, false);
+          break;
+        }
+        // 子彈 vs 坦克
+        if (b.own === "p") {
+          for (j = 0; j < g.enemies.length; j++) {
+            e = g.enemies[j];
+            if (e.spawn > 0) continue;
+            if (b.x > e.x && b.x < e.x + 16 && b.y > e.y && b.y < e.y + 16) {
+              dead = true; e.hp--;
+              if (e.hp <= 0) {
+                g.score += [100, 200, 300, 400][e.type]; g.kills++; tkBoom(g, e.x + 8, e.y + 8, true); tkBeep(160, 0.25, "sawtooth", 0.07, 50);
+                if (e.bul) e.bul.tank = null; g.enemies.splice(j, 1);
+              } else tkBeep(260, 0.06, "square", 0.04);
+              break;
+            }
+          }
+        } else if (p.alive && p.inv <= 0 && b.x > p.x && b.x < p.x + 16 && b.y > p.y && b.y < p.y + 16) {
+          dead = true; p.alive = false; g.lives--; p.respawn = 1.2; tkBoom(g, p.x + 8, p.y + 8, true); tkBeep(140, 0.4, "sawtooth", 0.08, 40);
+          if (g.lives <= 0) tkEnd(g, false);
+        }
+      }
+      if (!dead) { // 子彈互撞
+        for (j = 0; j < g.bullets.length; j++) {
+          var b2 = g.bullets[j];
+          if (b2 !== b && b2.own !== b.own && Math.abs(b2.x - b.x) < 4 && Math.abs(b2.y - b.y) < 4) { dead = true; b2.kill = true; break; }
+        }
+      }
+      if (dead || b.kill) { if (b.tank) b.tank.bul = null; g.bullets.splice(i, 1); }
+    }
+    for (i = g.bullets.length - 1; i >= 0; i--) if (g.bullets[i].kill) { if (g.bullets[i].tank) g.bullets[i].tank.bul = null; g.bullets.splice(i, 1); }
+    for (i = g.fx.length - 1; i >= 0; i--) { g.fx[i].t += dt; if (g.fx[i].t > 0.4) g.fx.splice(i, 1); }
+    if (g.state === "play" && !g.queue.length && !g.enemies.length) tkEnd(g, true);
+  }
+
+  function tkEnd(g, win) {
+    if (g.state === "over" || g.state === "clear") return;
+    g.state = win ? "clear" : "over"; g.endT = 0;
+    if (win) {
+      var wasDone = MS.tank >= 1;
+      MS.tank = Math.max(MS.tank, g.stage + 1); saveMS();
+      tkBeep(660, 0.12, "square", 0.05); setTimeout(function () { tkBeep(880, 0.2, "square", 0.05); }, 140);
+      if (!wasDone) toast("坦克大戰通關！加分任務完成 🎖");
+    }
+    setTimeout(function () { if (tk && tk.g === g) tkShowEnd(g, win); }, win ? 900 : 1400);
+  }
+
+  function tkShowEnd(g, win) {
+    var o = tk.ov; o.innerHTML = ""; o.hidden = false;
+    var card = mk("div", "tk-ovcard", "", o);
+    mk("b", "", win ? "第 " + (g.stage + 1) + " 關過關！" : "任務失敗", card);
+    mk("span", "", "分數 " + g.score + (win ? "" : "　基地被毀或坦克用完了") + "　最高通關：第 " + MS.tank + " 關", card);
+    var row = mk("div", "gm-row", "", card), b1;
+    if (win && g.stage < TK_MAPS.length - 1) {
+      b1 = mk("button", "gm-btn", "下一關 ▶", row); b1.type = "button";
+      b1.addEventListener("click", function () { tkStart(g.stage + 1, g.score, g.lives); });
+    } else if (win) { mk("span", "gm-sub", "全部三關都通關了，太強了！", card); }
+    var b2 = mk("button", "gm-btn" + (b1 ? " alt" : ""), win ? "從第 1 關重玩" : "再玩一次", row); b2.type = "button";
+    b2.addEventListener("click", function () { tkStart(win ? 0 : g.stage, 0, 3); });
+    var b3 = mk("button", "gm-btn alt", "關閉", row); b3.type = "button";
+    b3.addEventListener("click", tkClose);
+  }
+
+  function tkStart(stage, score, lives) {
+    var L = tkLoadStage(stage);
+    var g = { stage: stage, grid: L.grid, queue: L.queue, enemies: [], bullets: [], fx: [], score: score || 0, lives: lives || 3, kills: 0, total: L.queue.length, baseAlive: true, baseHp: 3, state: "ready", t: 1.6, time: 0, spawnT: 0.3, spawnIdx: 0, endT: 0,
+      player: { x: 64, y: 192, dir: 0, alive: true, inv: 3, respawn: 0, bul: null, bsp: 130, trk: 0 } };
+    tk.g = g; tk.ov.hidden = true; tk.stack = []; tk.fire = false;
+    tkBeep(523, 0.1, "square", 0.04); setTimeout(function () { tkBeep(659, 0.1, "square", 0.04); }, 110); setTimeout(function () { tkBeep(784, 0.18, "square", 0.04); }, 220);
+  }
+  function tkClose() {
+    if (!tk) return;
+    tk.closed = true; cancelAnimationFrame(tkRaf);
+    window.removeEventListener("keydown", tk.kd, true); window.removeEventListener("keyup", tk.ku, true); window.removeEventListener("blur", tk.bl);
+    gmTank.hidden = true; tk = null;
+  }
+
+  // ---- 繪圖 ----
+  var TK_SPR = null;
+  function tkSprites() {
+    if (TK_SPR) return TK_SPR;
+    function cv(w, h) { var c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+    var brick = cv(8, 8), steel = cv(8, 8), water = [cv(8, 8), cv(8, 8)], x, i;
+    x = brick.getContext("2d");
+    x.fillStyle = "#b5482a"; x.fillRect(0, 0, 8, 8);
+    x.fillStyle = "#e0875b"; x.fillRect(0, 0, 8, 1); x.fillRect(0, 4, 8, 1); x.fillRect(0, 0, 1, 4); x.fillRect(4, 4, 1, 4);
+    x.fillStyle = "#6e2a18"; x.fillRect(0, 3, 8, 1); x.fillRect(0, 7, 8, 1); x.fillRect(3, 0, 1, 3); x.fillRect(7, 4, 1, 3);
+    x = steel.getContext("2d");
+    x.fillStyle = "#9aa3ac"; x.fillRect(0, 0, 8, 8); x.fillStyle = "#e8edf0"; x.fillRect(0, 0, 8, 1); x.fillRect(0, 0, 1, 8);
+    x.fillStyle = "#5b646d"; x.fillRect(0, 7, 8, 1); x.fillRect(7, 0, 1, 8); x.fillStyle = "#c9d0d6"; x.fillRect(2, 2, 4, 4); x.fillStyle = "#7c858e"; x.fillRect(3, 3, 2, 2);
+    for (i = 0; i < 2; i++) {
+      x = water[i].getContext("2d"); x.fillStyle = "#2f6fd0"; x.fillRect(0, 0, 8, 8); x.fillStyle = "#7db4ff";
+      x.fillRect(i ? 2 : 0, 2, 3, 1); x.fillRect(i ? 6 : 4, 5, 2, 1); x.fillRect(i ? 0 : 3, 7, 2, 1);
+    }
+    TK_SPR = { brick: brick, steel: steel, water: water };
+    return TK_SPR;
+  }
+  var TK_COL = [["#cfd8dc", "#8a959c"], ["#9fd8ff", "#4f86b3"], ["#ffb27a", "#b05f2c"], ["#8fd68f", "#4a8a4a"]];
+  function tkTank(c, x, y, dir, body, dark, trk, flash) {
+    c.save(); c.translate(Math.round(x) + 8, Math.round(y) + 8); c.rotate(dir * Math.PI / 2);
+    var t = (Math.floor(trk / 3) % 2);
+    c.fillStyle = "#1d2127"; c.fillRect(-8, -8, 4, 16); c.fillRect(4, -8, 4, 16);
+    c.fillStyle = dark; for (var k = -8 + (t ? 2 : 0); k < 8; k += 4) { c.fillRect(-8, k, 4, 2); c.fillRect(4, k, 4, 2); }
+    c.fillStyle = body; c.fillRect(-4, -5, 8, 12);
+    c.fillStyle = dark; c.fillRect(-4, 4, 8, 3);
+    c.fillStyle = flash ? "#ffffff" : body; c.fillRect(-3, -3, 6, 6);
+    c.fillStyle = dark; c.fillRect(-1, -9, 2, 8); c.fillRect(-2, -2, 4, 4);
+    c.fillStyle = body; c.fillRect(-1, -2, 2, 2);
+    c.restore();
+  }
+  function tkDraw(g, c) {
+    var S = tkSprites(), r, cc, v, i, f = Math.floor(performance.now() / 300) % 2;
+    c.fillStyle = "#6f7780"; c.fillRect(0, 0, 256, 224);
+    c.save(); c.translate(8, 8); c.fillStyle = "#000"; c.fillRect(0, 0, 208, 208);
+    for (r = 0; r < 26; r++) for (cc = 0; cc < 26; cc++) {
+      v = g.grid[r][cc]; if (!v || v === 4) continue;
+      c.drawImage(v === 1 ? S.brick : v === 2 ? S.steel : S.water[f], cc * 8, r * 8);
+    }
+    // 基地：學校徽章
+    c.save(); c.translate(96, 192);
+    if (g.baseAlive) {
+      c.fillStyle = "#1d3b6b"; c.fillRect(0, 0, 16, 16); c.fillStyle = "#f5c443"; c.fillRect(1, 1, 14, 14); c.fillStyle = "#ba533c"; c.fillRect(2, 2, 12, 12);
+      c.fillStyle = "#fff"; c.font = "bold 12px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("楠", 8, 9);
+      c.fillStyle = "rgba(0,0,0," + ((3 - g.baseHp) * 0.22) + ")"; c.fillRect(1, 1, 14, 14);
+      c.fillStyle = "#4cd964"; for (var hp = 0; hp < g.baseHp; hp++) c.fillRect(2 + hp * 5, 14, 4, 1.5);
+    } else { c.fillStyle = "#3a3f46"; c.fillRect(1, 9, 14, 7); c.fillRect(4, 5, 8, 5); c.fillStyle = "#6f7780"; c.fillRect(3, 11, 3, 2); c.fillRect(10, 12, 3, 2); }
+    c.restore();
+    // 敵人
+    for (i = 0; i < g.enemies.length; i++) {
+      var e = g.enemies[i];
+      if (e.spawn > 0) { var s2 = Math.floor(e.spawn * 8) % 2; c.fillStyle = "#fff"; var ex = e.x + 8, ey = e.y + 8, w = s2 ? 7 : 4; c.fillRect(ex - 1, ey - w, 2, w * 2); c.fillRect(ex - w, ey - 1, w * 2, 2); continue; }
+      var col = e.type === 3 ? (e.hp >= 3 ? "#8fd68f" : e.hp === 2 ? "#e8d96a" : "#cfd8dc") : TK_COL[e.type][0];
+      tkTank(c, e.x, e.y, e.dir, col, e.type === 3 ? "#3d7a3d" : TK_COL[e.type][1], e.trk, false);
+    }
+    // 玩家
+    var p = g.player;
+    if (p.alive && (g.state !== "ready" || true)) {
+      tkTank(c, p.x, p.y, p.dir, "#f0c93a", "#a67f10", p.trk, false);
+      if (p.inv > 0) { c.strokeStyle = f ? "#fff" : "#9fe8ff"; c.lineWidth = 1; c.strokeRect(Math.round(p.x) - 0.5, Math.round(p.y) - 0.5, 17, 17); }
+    }
+    // 子彈
+    c.fillStyle = "#fff"; for (i = 0; i < g.bullets.length; i++) { var b = g.bullets[i]; c.fillRect(Math.round(b.x) - 1.5, Math.round(b.y) - 1.5, 3, 3); }
+    // 爆炸
+    for (i = 0; i < g.fx.length; i++) {
+      var fx = g.fx[i], k = fx.t / 0.4, rad = (fx.big ? 5 + k * 10 : 2 + k * 4);
+      c.fillStyle = k < 0.5 ? "#fff3b0" : "#ff9a3c"; c.beginPath(); c.arc(fx.x, fx.y, rad, 0, 7); c.fill();
+      c.fillStyle = k < 0.5 ? "#ff9a3c" : "#c0392b"; c.beginPath(); c.arc(fx.x, fx.y, rad * 0.55, 0, 7); c.fill();
+    }
+    if (g.state === "ready") { c.fillStyle = "#fff"; c.font = "bold 16px monospace"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("STAGE " + (g.stage + 1), 104, 104); }
+    c.restore();
+    // 側邊欄
+    c.fillStyle = "#e9eef2"; c.font = "bold 9px monospace"; c.textAlign = "left"; c.textBaseline = "top";
+    var left = g.queue.length + g.enemies.filter(function (q) { return q.spawn > 0; }).length;
+    for (i = 0; i < left; i++) { var ix = 227 + (i % 2) * 11, iy = 12 + Math.floor(i / 2) * 9; c.fillStyle = "#cfd8dc"; c.fillRect(ix, iy, 8, 7); c.fillStyle = "#4b535b"; c.fillRect(ix, iy, 2, 7); c.fillRect(ix + 6, iy, 2, 7); }
+    c.fillStyle = "#e9eef2"; c.fillText("IP", 227, 138); c.fillStyle = "#f0c93a"; c.fillRect(227, 150, 6, 6); c.fillStyle = "#e9eef2"; c.fillText(String(Math.max(0, g.lives)), 237, 149);
+    c.font = "bold 9px sans-serif"; c.fillText("第" + (g.stage + 1) + "關", 225, 172);
+    c.font = "bold 8px monospace"; c.fillText(String(g.score), 225, 200);
+  }
+
+  function openTank() {
+    closePanel && closePanel();
+    if (tk) return;
+    gmTank.innerHTML = ""; gmTank.hidden = false;
+    var wrap = mk("div", "tk-wrap", "", gmTank);
+    var top = mk("div", "tk-top", "", wrap);
+    mk("span", "", "🎖 楠楠坦克大戰", top);
+    var mu = mk("button", "", tkMute ? "🔇" : "🔊", top); mu.type = "button";
+    mu.addEventListener("click", function () { tkMute = !tkMute; mu.textContent = tkMute ? "🔇" : "🔊"; });
+    var cx = mk("button", "", "✕ 離開", top); cx.type = "button"; cx.addEventListener("click", tkClose);
+    var stage = mk("div", "tk-stage", "", wrap);
+    var cv = mk("canvas", "tk-cv", "", stage); cv.width = 256; cv.height = 224;
+    var ov = mk("div", "tk-ov", "", stage); ov.hidden = true;
+    mk("div", "tk-help", "方向鍵／WASD 移動　空白鍵／J 開火　守住「楠」字徽章，消滅 20 輛敵方坦克", wrap);
+    var pad = mk("div", "tk-pad", "", wrap);
+    var dp = mk("div", "tk-dpad", "", pad), fb = mk("button", "tk-fire", "開火", pad); fb.type = "button";
+    var ctx = cv.getContext("2d"); ctx.imageSmoothingEnabled = false;
+    tk = { g: null, ov: ov, stack: [], fire: false, closed: false, last: performance.now() };
+    function press(d) { var i = tk.stack.indexOf(d); if (i >= 0) tk.stack.splice(i, 1); tk.stack.push(d); }
+    function release(d) { var i = tk.stack.indexOf(d); if (i >= 0) tk.stack.splice(i, 1); }
+    [["▲", 0, "u"], ["◀", 3, "l"], ["▶", 1, "r"], ["▼", 2, "d"]].forEach(function (a) {
+      var b = mk("button", "tk-d tk-" + a[2], a[0], dp); b.type = "button";
+      b.addEventListener("pointerdown", function (e) { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (x) {} press(a[1]); });
+      ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (n) { b.addEventListener(n, function () { release(a[1]); }); });
+    });
+    fb.addEventListener("pointerdown", function (e) { e.preventDefault(); try { fb.setPointerCapture(e.pointerId); } catch (x) {} tk.fire = true; });
+    ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (n) { fb.addEventListener(n, function () { tk.fire = false; }); });
+    tk.kd = function (e) {
+      if (!tk) return;
+      var code = e.code || e.key, d = TK_KEY[code];
+      if (e.key === "Escape") { tkClose(); return; }
+      if (d !== undefined || code === "Space" || code === "KeyJ" || code === "KeyK") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (d !== undefined) { if (!e.repeat) press(d); } else tk.fire = true;
+      }
+    };
+    tk.ku = function (e) {
+      if (!tk) return;
+      var code = e.code || e.key, d = TK_KEY[code];
+      if (d !== undefined) release(d); else if (code === "Space" || code === "KeyJ" || code === "KeyK") tk.fire = false;
+    };
+    tk.bl = function () { if (tk) { tk.stack = []; tk.fire = false; } };
+    window.addEventListener("keydown", tk.kd, true); window.addEventListener("keyup", tk.ku, true); window.addEventListener("blur", tk.bl);
+    tkStart(0, 0, 3);
+    function loop(now) {
+      if (!tk || tk.closed) return;
+      var dt = Math.min(0.05, (now - tk.last) / 1000); tk.last = now;
+      try { tkStep(tk.g, dt); tkDraw(tk.g, ctx); } catch (err) { console.error(err); }
+      tkRaf = requestAnimationFrame(loop);
+    }
+    tkRaf = requestAnimationFrame(loop);
+  }
+
+    // ---------- 27. 楠楠爆爆（炸彈迷宮） ----------
+  // 放炸彈炸開磚牆、撿道具，躲開爆風，成為最後一個站著的人。鍵盤：方向鍵／WASD 移動，空白鍵放炸彈。
+  var BM = { C: 15, R: 11, T: 20, TOP: 24, TIME: 150 };
+  var bm = null, bmRaf = 0;
+  var BM_COL = [["#f0c93a", "#a67f10"], ["#e0554a", "#8f2b23"], ["#3fae6a", "#1f6b3e"], ["#9a6ad8", "#5e3a96"]];
+  var BM_NAMES = ["你", "小紅", "小綠", "小紫"];
+  var gmBomb = mk("div", "gm-overlay", "", document.body); gmBomb.hidden = true;
+  function bmKey(c, r) { return r * 100 + c; }
+
+  function bmMakeGrid() {
+    var grid = [], r, c, safe;
+    for (r = 0; r < BM.R; r++) {
+      grid.push([]);
+      for (c = 0; c < BM.C; c++) {
+        if (r % 2 === 1 && c % 2 === 1) { grid[r].push(1); continue; }
+        // 四個出生角落附近保持空地
+        safe = (c <= 1 || c >= BM.C - 2) && (r <= 1 || r >= BM.R - 2) && (c + r <= 1 || (BM.C - 1 - c) + r <= 1 || c + (BM.R - 1 - r) <= 1 || (BM.C - 1 - c) + (BM.R - 1 - r) <= 1);
+        grid[r].push(!safe && Math.random() < 0.62 ? 2 : 0);
+      }
+    }
+    return grid;
+  }
+  function bmNew() {
+    var g = { grid: bmMakeGrid(), bombs: [], flames: [], items: {}, fx: [], players: [], time: BM.TIME, state: "ready", t: 1.4, endT: 0, result: "" };
+    var sp = [[0, 0], [BM.C - 1, BM.R - 1], [BM.C - 1, 0], [0, BM.R - 1]];
+    sp.forEach(function (s, i) {
+      g.players.push({ id: i, x: s[0] + 0.5, y: s[1] + 0.5, dir: 2, alive: true, maxB: 1, range: 2, spd: i === 0 ? 4.0 : 3.3, ai: i > 0, path: [], think: 0.3 + i * 0.15, stuck: 0, walk: 0, dead: 0 });
+    });
+    return g;
+  }
+  function bmBombAt(g, c, r) { for (var i = 0; i < g.bombs.length; i++) if (g.bombs[i].c === c && g.bombs[i].r === r) return g.bombs[i]; return null; }
+  function bmSolid(g, p, c, r) {
+    if (c < 0 || r < 0 || c >= BM.C || r >= BM.R) return true;
+    if (g.grid[r][c]) return true;
+    var b = bmBombAt(g, c, r);
+    return !!(b && b.skip.indexOf(p) < 0);
+  }
+  function bmBox(g, p, x, y) {
+    var h = 0.36, c0 = Math.floor(x - h), c1 = Math.floor(x + h), r0 = Math.floor(y - h), r1 = Math.floor(y + h), c, r;
+    for (r = r0; r <= r1; r++) for (c = c0; c <= c1; c++) if (bmSolid(g, p, c, r)) return true;
+    return false;
+  }
+  var BM_DX = [0, 1, 0, -1], BM_DY = [-1, 0, 1, 0];
+  function bmMove(g, p, dir, dist) {
+    var dx = BM_DX[dir], dy = BM_DY[dir];
+    p.dir = dir;
+    if (dx) {
+      if (!bmBox(g, p, p.x + dx * dist, p.y)) { p.x += dx * dist; p.walk += dist; return true; }
+      var ty = Math.floor(p.y) + 0.5, off = ty - p.y; // 卡到角落時，順著牆邊滑到通道中央
+      if (Math.abs(off) > 0.001 && !bmBox(g, p, p.x + dx * 0.3, ty)) { p.y += Math.max(-dist, Math.min(dist, off)); p.walk += dist; return true; }
+    } else {
+      if (!bmBox(g, p, p.x, p.y + dy * dist)) { p.y += dy * dist; p.walk += dist; return true; }
+      var tx = Math.floor(p.x) + 0.5, off2 = tx - p.x;
+      if (Math.abs(off2) > 0.001 && !bmBox(g, p, tx, p.y + dy * 0.3)) { p.x += Math.max(-dist, Math.min(dist, off2)); p.walk += dist; return true; }
+    }
+    return false;
+  }
+  function bmBlast(g, c, r, range) {
+    var out = [[c, r]], d, i, x, y;
+    for (d = 0; d < 4; d++) for (i = 1; i <= range; i++) {
+      x = c + BM_DX[d] * i; y = r + BM_DY[d] * i;
+      if (x < 0 || y < 0 || x >= BM.C || y >= BM.R || g.grid[y][x] === 1) break;
+      out.push([x, y]);
+      if (g.grid[y][x] === 2 || bmBombAt(g, x, y)) break;
+    }
+    return out;
+  }
+  function bmDanger(g) {
+    var d = {};
+    g.bombs.forEach(function (b) { bmBlast(g, b.c, b.r, b.range).forEach(function (q) { d[bmKey(q[0], q[1])] = 1; }); });
+    g.flames.forEach(function (f) { d[bmKey(f.c, f.r)] = 1; });
+    return d;
+  }
+  function bmPlace(g, p) {
+    var c = Math.floor(p.x), r = Math.floor(p.y), n = 0, i;
+    for (i = 0; i < g.bombs.length; i++) if (g.bombs[i].owner === p) n++;
+    if (n >= p.maxB || bmBombAt(g, c, r) || !p.alive) return false;
+    var skip = g.players.filter(function (q) { return q.alive && Math.abs(q.x - (c + 0.5)) < 0.9 && Math.abs(q.y - (r + 0.5)) < 0.9; });
+    g.bombs.push({ c: c, r: r, t: 2.4, range: p.range, owner: p, skip: skip });
+    if (p.id === 0) tkBeep(220, 0.08, "square", 0.04, 160);
+    return true;
+  }
+  function bmExplode(g, b) {
+    var i = g.bombs.indexOf(b); if (i < 0) return;
+    g.bombs.splice(i, 1);
+    var cells = [[b.c, b.r]], d, k, x, y, T = 0.5;
+    g.flames.push({ c: b.c, r: b.r, t: T });
+    for (d = 0; d < 4; d++) for (k = 1; k <= b.range; k++) {
+      x = b.c + BM_DX[d] * k; y = b.r + BM_DY[d] * k;
+      if (x < 0 || y < 0 || x >= BM.C || y >= BM.R || g.grid[y][x] === 1) break;
+      g.flames.push({ c: x, r: y, t: T });
+      if (g.grid[y][x] === 2) {
+        g.grid[y][x] = 0; g.fx.push({ x: x, y: y, t: 0 });
+        if (Math.random() < 0.3) g.items[bmKey(x, y)] = ["range", "bomb", "speed"][Math.floor(Math.random() * 3)];
+        break;
+      }
+      delete g.items[bmKey(x, y)];
+      var ob = bmBombAt(g, x, y); if (ob) { ob.t = Math.min(ob.t, 0.05); break; }
+    }
+    tkBeep(110, 0.3, "sawtooth", 0.06, 40);
+  }
+
+  // ---- 電腦對手 ----
+  function bmBfs(g, p, sc, sr, goal, avoid, maxLen, danger) {
+    var q = [[sc, sr, null]], seen = {}, head = 0, cur, d, nx, ny, k, node;
+    seen[bmKey(sc, sr)] = 1;
+    while (head < q.length) {
+      cur = q[head++];
+      if ((cur[0] !== sc || cur[1] !== sr) && goal(cur[0], cur[1])) {
+        var path = []; node = cur; while (node[2]) { path.unshift([node[0], node[1]]); node = node[2]; } return path;
+      }
+      var depth = 0; node = cur; while (node[2]) { depth++; node = node[2]; }
+      if (depth >= maxLen) continue;
+      for (d = 0; d < 4; d++) {
+        nx = cur[0] + BM_DX[d]; ny = cur[1] + BM_DY[d]; k = bmKey(nx, ny);
+        if (nx < 0 || ny < 0 || nx >= BM.C || ny >= BM.R || seen[k] || g.grid[ny][nx] || bmBombAt(g, nx, ny)) continue;
+        if (avoid && danger[k]) continue;
+        seen[k] = 1; q.push([nx, ny, cur]);
+      }
+    }
+    return null;
+  }
+  function bmThink(g, p) {
+    var c = Math.floor(p.x), r = Math.floor(p.y), danger = bmDanger(g), here = danger[bmKey(c, r)], path, i, d;
+    if (here) {
+      path = bmBfs(g, p, c, r, function (x, y) { return !danger[bmKey(x, y)]; }, true, 10, danger) || bmBfs(g, p, c, r, function (x, y) { return !danger[bmKey(x, y)]; }, false, 10, danger);
+      p.path = path || []; return;
+    }
+    if (p.path.length && danger[bmKey(p.path[0][0], p.path[0][1])]) p.path = [];
+    if (p.path.length) return;
+    var nb = 0; for (i = 0; i < g.bombs.length; i++) if (g.bombs[i].owner === p) nb++;
+    if (nb < p.maxB) {
+      var want = false, foes = g.players.filter(function (q) { return q !== p && q.alive; });
+      for (d = 0; d < 4 && !want; d++) { var ax = c + BM_DX[d], ay = r + BM_DY[d]; if (ax >= 0 && ay >= 0 && ax < BM.C && ay < BM.R && g.grid[ay][ax] === 2) want = true; }
+      if (!want) foes.forEach(function (q) { var qc = Math.floor(q.x), qr = Math.floor(q.y); if ((qc === c && Math.abs(qr - r) <= p.range) || (qr === r && Math.abs(qc - c) <= p.range)) want = true; });
+      if (want && Math.random() < 0.85) {
+        var blast = {}; bmBlast(g, c, r, p.range).forEach(function (t) { blast[bmKey(t[0], t[1])] = 1; });
+        var d2 = {}; for (var kk in danger) d2[kk] = 1; for (kk in blast) d2[kk] = 1;
+        path = bmBfs(g, p, c, r, function (x, y) { return !d2[bmKey(x, y)]; }, true, 7, danger);
+        if (path) { bmPlace(g, p); p.path = path; return; }
+      }
+    }
+    var goals = [
+      function (x, y) { return !!g.items[bmKey(x, y)]; },
+      function (x, y) { for (var e = 0; e < 4; e++) { var ax2 = x + BM_DX[e], ay2 = y + BM_DY[e]; if (ax2 >= 0 && ay2 >= 0 && ax2 < BM.C && ay2 < BM.R && g.grid[ay2][ax2] === 2) return true; } return false; },
+      function (x, y) { return g.players.some(function (q) { return q !== p && q.alive && Math.floor(q.x) === x && Math.floor(q.y) === y; }); }
+    ];
+    var order = Math.random() < 0.3 ? [2, 0, 1] : [0, 1, 2];
+    for (i = 0; i < order.length; i++) {
+      path = bmBfs(g, p, c, r, goals[order[i]], true, 30, danger);
+      if (path && path.length) { p.path = path; return; }
+    }
+    d = Math.floor(Math.random() * 4);
+    var wx = c + BM_DX[d], wy = r + BM_DY[d];
+    if (wx >= 0 && wy >= 0 && wx < BM.C && wy < BM.R && !g.grid[wy][wx] && !bmBombAt(g, wx, wy) && !danger[bmKey(wx, wy)]) p.path = [[wx, wy]];
+  }
+  function bmAi(g, p, dt) {
+    p.think -= dt;
+    if (p.think <= 0) { p.think = 0.12 + Math.random() * 0.12; bmThink(g, p); }
+    if (!p.path.length) return;
+    var t = p.path[0], tx = t[0] + 0.5, ty = t[1] + 0.5, vx = tx - p.x, vy = ty - p.y, dist = p.spd * dt;
+    if (Math.abs(vx) < 0.06 && Math.abs(vy) < 0.06) { p.path.shift(); return; }
+    var ok;
+    if (Math.abs(vx) > Math.abs(vy)) ok = bmMove(g, p, vx > 0 ? 1 : 3, Math.min(dist, Math.abs(vx))); else ok = bmMove(g, p, vy > 0 ? 2 : 0, Math.min(dist, Math.abs(vy)));
+    if (!ok) { p.stuck += dt; if (p.stuck > 0.5) { p.path = []; p.stuck = 0; } } else p.stuck = 0;
+  }
+
+  function bmStep(g, dt) {
+    var i, p;
+    if (g.state === "ready") { g.t -= dt; if (g.t <= 0) g.state = "play"; return; }
+    for (i = g.fx.length - 1; i >= 0; i--) { g.fx[i].t += dt; if (g.fx[i].t > 0.4) g.fx.splice(i, 1); }
+    if (g.state !== "play") return;
+    g.time -= dt;
+    var me = g.players[0];
+    if (me.alive) {
+      var d = bm.stack.length ? bm.stack[bm.stack.length - 1] : -1;
+      if (d >= 0) bmMove(g, me, d, me.spd * dt);
+      if (bm.fire) { bm.fire = false; bmPlace(g, me); }
+    }
+    for (i = 1; i < g.players.length; i++) if (g.players[i].alive) bmAi(g, g.players[i], dt);
+    // 離開炸彈格後，炸彈才會變成障礙物
+    g.bombs.forEach(function (b) { b.skip = b.skip.filter(function (q) { return q.alive && Math.abs(q.x - (b.c + 0.5)) < 0.86 && Math.abs(q.y - (b.r + 0.5)) < 0.86; }); });
+    for (i = g.bombs.length - 1; i >= 0; i--) { var b = g.bombs[i]; b.t -= dt; if (b.t <= 0) bmExplode(g, b); }
+    for (i = g.flames.length - 1; i >= 0; i--) { g.flames[i].t -= dt; if (g.flames[i].t <= 0) g.flames.splice(i, 1); }
+    var fl = {}; g.flames.forEach(function (f) { fl[bmKey(f.c, f.r)] = 1; });
+    var alive = 0;
+    g.players.forEach(function (q) {
+      if (!q.alive) return;
+      var c = Math.floor(q.x), r = Math.floor(q.y), k = bmKey(c, r);
+      if (fl[k]) { q.alive = false; g.fx.push({ x: q.x - 0.5, y: q.y - 0.5, t: 0 }); tkBeep(150, 0.35, "sawtooth", 0.07, 50); return; }
+      var it = g.items[k];
+      if (it) {
+        delete g.items[k];
+        if (it === "range") q.range = Math.min(7, q.range + 1); else if (it === "bomb") q.maxB = Math.min(5, q.maxB + 1); else q.spd = Math.min(q.id ? 5 : 6, q.spd + 0.5);
+        if (q.id === 0) tkBeep(780, 0.1, "square", 0.04, 1200);
+      }
+      alive++;
+    });
+    if (!me.alive) bmEnd(g, "lose"); else if (alive === 1) bmEnd(g, "win"); else if (g.time <= 0) bmEnd(g, "time");
+  }
+  function bmEnd(g, res) {
+    if (g.state === "over") return;
+    g.state = "over"; g.result = res;
+    if (res === "win") {
+      var was = MS.bomb >= 1; MS.bomb = (MS.bomb || 0) + 1; saveMS();
+      tkBeep(660, 0.12, "square", 0.05); setTimeout(function () { tkBeep(880, 0.2, "square", 0.05); }, 140);
+      if (!was) toast("爆爆大賽獲勝！加分任務完成 💣");
+    }
+    setTimeout(function () { if (bm && bm.g === g) bmShowEnd(g); }, res === "win" ? 700 : 1100);
+  }
+  function bmShowEnd(g) {
+    var o = bm.ov; o.innerHTML = ""; o.hidden = false;
+    var card = mk("div", "tk-ovcard", "", o);
+    mk("b", "", g.result === "win" ? "你贏了！🎉" : g.result === "lose" ? "被炸到了～" : "時間到，平手！", card);
+    mk("span", "", "累計獲勝 " + (MS.bomb || 0) + " 次", card);
+    var row = mk("div", "gm-row", "", card);
+    var b1 = mk("button", "gm-btn", "再來一局", row); b1.type = "button"; b1.addEventListener("click", bmStart);
+    var b2 = mk("button", "gm-btn alt", "關閉", row); b2.type = "button"; b2.addEventListener("click", bmClose);
+  }
+  function bmStart() { bm.g = bmNew(); bm.ov.hidden = true; bm.stack = []; bm.fire = false; tkBeep(523, 0.1, "square", 0.04); setTimeout(function () { tkBeep(784, 0.15, "square", 0.04); }, 120); }
+  function bmClose() {
+    if (!bm) return;
+    bm.closed = true; cancelAnimationFrame(bmRaf);
+    window.removeEventListener("keydown", bm.kd, true); window.removeEventListener("keyup", bm.ku, true); window.removeEventListener("blur", bm.bl);
+    gmBomb.hidden = true; bm = null;
+  }
+
+  // ---- 繪圖 ----
+  function bmChar(c, x, y, col, dark, dir, walk, dead) {
+    var T = BM.T, px = x * T, py = BM.TOP + y * T, bob = Math.sin(walk * 6) * 1.2;
+    c.save(); c.translate(px, py);
+    c.fillStyle = "rgba(0,0,0,0.25)"; c.beginPath(); c.ellipse(0, 7, 7, 3, 0, 0, 7); c.fill();
+    c.fillStyle = dark; c.fillRect(-5, 3 + bob * 0.5, 4, 5); c.fillRect(1, 3 - bob * 0.5, 4, 5);
+    c.fillStyle = col; c.fillRect(-6, -3, 12, 8);
+    c.fillStyle = "#ffe1c4"; c.beginPath(); c.arc(0, -6, 6.5, 0, 7); c.fill();
+    c.fillStyle = col; c.beginPath(); c.arc(0, -8, 6.5, Math.PI, 0); c.fill(); c.fillRect(-7, -9, 14, 2);
+    if (dir === 0) { c.fillStyle = dark; c.fillRect(-6, -8, 12, 4); }
+    else {
+      c.fillStyle = "#222"; var ex = dir === 1 ? 2 : dir === 3 ? -2 : 0;
+      c.fillRect(-3 + ex, -6, 2, 3); c.fillRect(1 + ex, -6, 2, 3);
+    }
+    c.restore();
+  }
+  function bmDraw(g, c) {
+    var T = BM.T, TOP = BM.TOP, r, q, i, f = performance.now();
+    c.fillStyle = "#1d2a3a"; c.fillRect(0, 0, BM.C * T, TOP + BM.R * T);
+    for (r = 0; r < BM.R; r++) for (q = 0; q < BM.C; q++) {
+      var x = q * T, y = TOP + r * T, v = g.grid[r][q];
+      c.fillStyle = (q + r) % 2 ? "#5fb85b" : "#6cc766"; c.fillRect(x, y, T, T);
+      if (v === 1) {
+        c.fillStyle = "#8c959e"; c.fillRect(x, y, T, T); c.fillStyle = "#cfd6dc"; c.fillRect(x, y, T, 2); c.fillRect(x, y, 2, T);
+        c.fillStyle = "#59626b"; c.fillRect(x, y + T - 2, T, 2); c.fillRect(x + T - 2, y, 2, T);
+        c.fillStyle = "#aab3bb"; c.fillRect(x + 4, y + 4, T - 8, T - 8);
+      } else if (v === 2) {
+        c.fillStyle = "#b5482a"; c.fillRect(x, y, T, T);
+        c.fillStyle = "#e0875b"; c.fillRect(x, y, T, 1); c.fillRect(x, y + 10, T, 1);
+        c.fillStyle = "#6e2a18"; c.fillRect(x, y + 9, T, 1); c.fillRect(x, y + T - 1, T, 1); c.fillRect(x + 9, y, 1, 9); c.fillRect(x + 4, y + 10, 1, 9); c.fillRect(x + 14, y + 10, 1, 9);
+      } else {
+        var it = g.items[bmKey(q, r)];
+        if (it) {
+          c.fillStyle = "#fff8d6"; c.fillRect(x + 2, y + 2, T - 4, T - 4); c.strokeStyle = "#3a72c4"; c.lineWidth = 1; c.strokeRect(x + 2.5, y + 2.5, T - 5, T - 5);
+          c.font = "12px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(it === "range" ? "🔥" : it === "bomb" ? "💣" : "👟", x + T / 2, y + T / 2 + 1);
+        }
+      }
+    }
+    for (i = 0; i < g.flames.length; i++) {
+      var fl = g.flames[i], a = Math.min(1, fl.t / 0.25), fx = fl.c * T, fy = TOP + fl.r * T;
+      c.globalAlpha = a; c.fillStyle = "#ff8a1f"; c.fillRect(fx + 1, fy + 1, T - 2, T - 2); c.fillStyle = "#ffe36b"; c.fillRect(fx + 4, fy + 4, T - 8, T - 8); c.fillStyle = "#fff"; c.fillRect(fx + 7, fy + 7, T - 14, T - 14); c.globalAlpha = 1;
+    }
+    for (i = 0; i < g.bombs.length; i++) {
+      var b = g.bombs[i], pulse = 1 + Math.sin(f / 90) * 0.1, bx = b.c * T + T / 2, by = TOP + b.r * T + T / 2 + 1;
+      c.fillStyle = "rgba(0,0,0,0.25)"; c.beginPath(); c.ellipse(bx, by + 6, 7, 3, 0, 0, 7); c.fill();
+      c.fillStyle = "#20252b"; c.beginPath(); c.arc(bx, by, 7 * pulse, 0, 7); c.fill();
+      c.fillStyle = "#4a5560"; c.beginPath(); c.arc(bx - 2, by - 2, 2, 0, 7); c.fill();
+      c.strokeStyle = "#caa86a"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(bx + 2, by - 6); c.lineTo(bx + 5, by - 10); c.stroke();
+      c.fillStyle = Math.floor(f / 100) % 2 ? "#ffd23a" : "#ff6a2a"; c.fillRect(bx + 4, by - 12, 3, 3);
+    }
+    var order = g.players.slice().sort(function (a, b2) { return a.y - b2.y; });
+    for (i = 0; i < order.length; i++) { var pl = order[i]; if (pl.alive) bmChar(c, pl.x, pl.y, BM_COL[pl.id][0], BM_COL[pl.id][1], pl.dir, pl.walk, false); }
+    for (i = 0; i < g.fx.length; i++) {
+      var e = g.fx[i], k = e.t / 0.4; c.fillStyle = k < 0.5 ? "#fff3b0" : "#ff9a3c"; c.beginPath(); c.arc(e.x * T + T / 2, TOP + e.y * T + T / 2, 4 + k * 10, 0, 7); c.fill();
+    }
+    // 抬頭顯示
+    var me = g.players[0], left = g.players.filter(function (p2) { return p2.id && p2.alive; }).length, sec = Math.max(0, Math.ceil(g.time));
+    c.fillStyle = "#0f1722"; c.fillRect(0, 0, BM.C * T, TOP);
+    c.textBaseline = "middle"; c.textAlign = "left"; c.fillStyle = "#fff"; c.font = "bold 11px sans-serif";
+    c.fillText("💣" + me.maxB + "  🔥" + me.range + "  👟" + Math.round((me.spd - 4) / 0.5 + 1), 6, TOP / 2 + 1);
+    c.textAlign = "center"; c.font = "bold 13px monospace"; c.fillText(Math.floor(sec / 60) + ":" + (sec % 60 < 10 ? "0" : "") + sec % 60, BM.C * T / 2, TOP / 2 + 1);
+    c.textAlign = "right"; c.font = "bold 11px sans-serif"; c.fillText("對手剩 " + left, BM.C * T - 6, TOP / 2 + 1);
+    if (g.state === "ready") {
+      c.fillStyle = "rgba(0,0,0,0.45)"; c.fillRect(0, TOP, BM.C * T, BM.R * T);
+      c.fillStyle = "#fff"; c.font = "bold 20px sans-serif"; c.textAlign = "center"; c.fillText("楠楠爆爆", BM.C * T / 2, TOP + BM.R * T / 2 - 8);
+      c.font = "12px sans-serif"; c.fillText("炸開磚牆，成為最後一個站著的人！", BM.C * T / 2, TOP + BM.R * T / 2 + 14);
+    }
+  }
+
+  function openBomb() {
+    closePanel && closePanel();
+    if (bm || tk) return;
+    gmBomb.innerHTML = ""; gmBomb.hidden = false;
+    var wrap = mk("div", "tk-wrap", "", gmBomb);
+    var top = mk("div", "tk-top", "", wrap);
+    mk("span", "", "💣 楠楠爆爆", top);
+    var mu = mk("button", "", tkMute ? "🔇" : "🔊", top); mu.type = "button";
+    mu.addEventListener("click", function () { tkMute = !tkMute; mu.textContent = tkMute ? "🔇" : "🔊"; });
+    var cx = mk("button", "", "✕ 離開", top); cx.type = "button"; cx.addEventListener("click", bmClose);
+    var stage = mk("div", "tk-stage", "", wrap);
+    var W = BM.C * BM.T, H = BM.TOP + BM.R * BM.T;
+    var cv = mk("canvas", "tk-cv bm-cv", "", stage); cv.width = W; cv.height = H;
+    var ov = mk("div", "tk-ov", "", stage); ov.hidden = true;
+    mk("div", "tk-help", "方向鍵／WASD 移動　空白鍵／J 放炸彈　撿道具變強：🔥爆炸更遠 💣多放一顆 👟跑更快", wrap);
+    var pad = mk("div", "tk-pad", "", wrap);
+    var dp = mk("div", "tk-dpad", "", pad), fb = mk("button", "tk-fire", "炸彈", pad); fb.type = "button";
+    var ctx = cv.getContext("2d"); ctx.imageSmoothingEnabled = false;
+    bm = { g: null, ov: ov, stack: [], fire: false, closed: false, last: performance.now() };
+    function press(d) { var i = bm.stack.indexOf(d); if (i >= 0) bm.stack.splice(i, 1); bm.stack.push(d); }
+    function release(d) { var i = bm.stack.indexOf(d); if (i >= 0) bm.stack.splice(i, 1); }
+    [["▲", 0, "u"], ["◀", 3, "l"], ["▶", 1, "r"], ["▼", 2, "d"]].forEach(function (a) {
+      var b = mk("button", "tk-d tk-" + a[2], a[0], dp); b.type = "button";
+      b.addEventListener("pointerdown", function (e) { e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (x) {} press(a[1]); });
+      ["pointerup", "pointercancel", "lostpointercapture"].forEach(function (n) { b.addEventListener(n, function () { release(a[1]); }); });
+    });
+    fb.addEventListener("pointerdown", function (e) { e.preventDefault(); bm.fire = true; });
+    bm.kd = function (e) {
+      if (!bm) return;
+      var code = e.code || e.key, d = TK_KEY[code];
+      if (e.key === "Escape") { bmClose(); return; }
+      if (d !== undefined || code === "Space" || code === "KeyJ" || code === "KeyK") {
+        e.preventDefault(); e.stopImmediatePropagation();
+        if (d !== undefined) { if (!e.repeat) press(d); } else if (!e.repeat) bm.fire = true;
+      }
+    };
+    bm.ku = function (e) { if (!bm) return; var d = TK_KEY[e.code || e.key]; if (d !== undefined) release(d); };
+    bm.bl = function () { if (bm) { bm.stack = []; bm.fire = false; } };
+    window.addEventListener("keydown", bm.kd, true); window.addEventListener("keyup", bm.ku, true); window.addEventListener("blur", bm.bl);
+    bmStart();
+    function loop(now) {
+      if (!bm || bm.closed) return;
+      var dt = Math.min(0.05, (now - bm.last) / 1000); bm.last = now;
+      try { bmStep(bm.g, dt); bmDraw(bm.g, ctx); } catch (err) { console.error(err); }
+      bmRaf = requestAnimationFrame(loop);
+    }
+    bmRaf = requestAnimationFrame(loop);
+  }
+
+  // 街機：立在大門左側圍牆外，點一下就能玩
+  var arcadeList = [];
+  function buildArcade(ax, title, tagText, bodyHex, drawScreen, onOpen) {
+    var g = new THREE.Group(), az = 8.98, cv = document.createElement("canvas"), c = cv.getContext("2d");
+    cv.width = 256; cv.height = 224;
+    drawScreen(c);
+    var tex = new THREE.CanvasTexture(cv);
+    var mc = document.createElement("canvas"), m2 = mc.getContext("2d"); mc.width = 256; mc.height = 64;
+    m2.fillStyle = "#ba533c"; m2.fillRect(0, 0, 256, 64); m2.fillStyle = "#fff"; m2.font = "bold 34px sans-serif"; m2.textAlign = "center"; m2.fillText(title, 128, 44);
+    var mtex = new THREE.CanvasTexture(mc);
+    var body = std(bodyHex, 0.7), trim = std(0xf0c93a, 0.6);
+    var main = box(0.62, 1.0, 0.5, body, ax, 0.5, az - 0.1, g);
+    box(0.66, 0.06, 0.56, trim, ax, 1.03, az - 0.1, g);
+    var scr = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.4), new THREE.MeshBasicMaterial({ map: tex }));
+    scr.position.set(ax, 0.72, az + 0.155); g.add(scr);
+    var mq = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.14), new THREE.MeshBasicMaterial({ map: mtex }));
+    mq.position.set(ax, 0.94, az + 0.155); g.add(mq);
+    box(0.5, 0.1, 0.22, std(0x1b2238, 0.7), ax, 0.42, az + 0.2, g);
+    box(0.04, 0.1, 0.04, std(0xd6453a, 0.5), ax - 0.1, 0.5, az + 0.22, g);
+    box(0.06, 0.02, 0.06, std(0xf0c93a, 0.5), ax + 0.1, 0.48, az + 0.22, g);
+    scene.add(g);
+    arcadeList.push({ picks: [scr, mq, main], open: onOpen });
+    artApply(g);
+    addTag(tagText, ax, 1.4, az, false, true);
+  }
+  buildArcade(-5.9, "坦克大戰", "街機：坦克大戰", 0x2a3a5e, function (c) {
+    c.fillStyle = "#000"; c.fillRect(0, 0, 256, 224);
+    c.fillStyle = "#b5482a"; for (var i = 0; i < 4; i++) c.fillRect(30 + i * 52, 30, 28, 90);
+    c.fillStyle = "#9aa3ac"; c.fillRect(110, 60, 36, 36);
+    c.fillStyle = "#f0c93a"; c.fillRect(84, 150, 36, 36); c.fillStyle = "#000"; c.fillRect(98, 140, 8, 20);
+    c.fillStyle = "#cfd8dc"; c.fillRect(160, 40, 36, 36);
+    c.fillStyle = "#ffffff"; c.font = "bold 26px sans-serif"; c.textAlign = "center"; c.fillText("PRESS START", 128, 212);
+  }, function () { openTank(); });
+  buildArcade(-6.8, "楠楠爆爆", "街機：楠楠爆爆", 0x5e2a3a, function (c) {
+    var x, y;
+    for (y = 0; y < 7; y++) for (x = 0; x < 8; x++) { c.fillStyle = (x + y) % 2 ? "#5fb85b" : "#6cc766"; c.fillRect(x * 32, y * 32, 32, 32); }
+    c.fillStyle = "#8c959e"; c.fillRect(32, 32, 32, 32); c.fillRect(96, 32, 32, 32); c.fillRect(160, 32, 32, 32); c.fillRect(32, 96, 32, 32); c.fillRect(96, 96, 32, 32);
+    c.fillStyle = "#b5482a"; c.fillRect(64, 32, 32, 32); c.fillRect(128, 96, 32, 32); c.fillRect(192, 32, 32, 32);
+    c.fillStyle = "#20252b"; c.beginPath(); c.arc(112, 176, 18, 0, 7); c.fill();
+    c.fillStyle = "#ff8a1f"; c.fillRect(144, 164, 60, 24); c.fillStyle = "#ffe36b"; c.fillRect(150, 170, 48, 12);
+    c.fillStyle = "#ffffff"; c.font = "bold 26px sans-serif"; c.textAlign = "center"; c.fillText("PRESS START", 128, 212);
+  }, function () { openBomb(); });
+  function arcadeHit(ev) {
+    var rect = canvas.getBoundingClientRect();
+    pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    for (var i = 0; i < arcadeList.length; i++) if (raycaster.intersectObjects(arcadeList[i].picks, false)[0]) { arcadeList[i].open(); return true; }
+    return false;
   }
 
   window.__ld&&__ld(88,"校園就緒");

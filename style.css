@@ -364,3 +364,24 @@
   @keyframes bdThud { 0% { transform: translate(-50%, -50%) rotate(var(--r)) scale(2.4); opacity: 0; } 100% { transform: translate(-50%, -50%) rotate(var(--r)) scale(1); opacity: 1; } }
   .bd-left { font-size: 13px; font-weight: 700; align-self: center; margin-right: auto; }
   .bd-note { margin-top: 8px; font-size: 12px; opacity: 0.65; }
+
+  /* ---- 坦克大戰 ---- */
+  .tk-wrap { width: min(820px, 100%); background: #1b1f26; color: #e9eef2; border-radius: 18px; overflow: hidden; box-shadow: 0 12px 44px rgba(0,0,0,0.5); display: flex; flex-direction: column; max-height: 100%; }
+  .tk-top { display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-weight: 700; font-size: 14px; background: #2a3a5e; }
+  .tk-top span { margin-right: auto; }
+  .tk-top button { border: 0; background: rgba(255,255,255,0.16); color: #fff; border-radius: 999px; padding: 4px 12px; font: inherit; cursor: pointer; }
+  .tk-stage { position: relative; display: grid; place-items: center; background: #000; padding: 6px; }
+  .tk-cv { width: min(100%, calc((100vh - 230px) * 1.143), 780px); aspect-ratio: 256 / 224; image-rendering: pixelated; background: #000; touch-action: none; }
+  .tk-ov { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,0.6); padding: 12px; }
+  .tk-ov[hidden] { display: none; }
+  .tk-ovcard { background: #fff; color: var(--ink); border-radius: 16px; padding: 16px 18px; text-align: center; display: grid; gap: 8px; max-width: 420px; }
+  .tk-ovcard b { font-size: 20px; }
+  .tk-help { padding: 6px 14px; font-size: 12px; opacity: 0.75; text-align: center; }
+  .tk-pad { display: none; justify-content: space-between; align-items: center; padding: 6px 18px 14px; }
+  .tk-dpad { position: relative; width: 150px; height: 150px; }
+  .tk-d { position: absolute; width: 50px; height: 50px; border: 0; border-radius: 12px; background: rgba(255,255,255,0.22); color: #fff; font-size: 20px; touch-action: none; }
+  .tk-u { left: 50px; top: 0; } .tk-d.tk-d { } .tk-l { left: 0; top: 50px; } .tk-r { left: 100px; top: 50px; } .tk-dn, .tk-d.tk-d:last-child { }
+  .tk-d:nth-child(4) { left: 50px; top: 100px; }
+  .tk-fire { width: 96px; height: 96px; border-radius: 50%; border: 0; background: #d6453a; color: #fff; font-size: 18px; font-weight: 800; touch-action: none; box-shadow: 0 4px 0 #8f2b23; }
+  .tk-fire:active, .tk-d:active { filter: brightness(1.25); }
+  @media (hover: none), (pointer: coarse), (max-width: 700px) { .tk-pad { display: flex; } .tk-help { display: none; } .tk-cv { width: min(100%, calc((100vh - 290px) * 1.143)); } }
