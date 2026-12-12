@@ -4972,6 +4972,133 @@ var CFG = window.NANNAN_CONFIG || {};
   }
   function tkBoom(g, x, y, big) { g.fx.push({ x: x, y: y, t: 0, big: !!big }); }
 
+    // ---- 敵方坦克 AI：每輛有自己的「個性」與反應速度，會用路徑搜尋找路 ----
+  // 個性：base 直攻基地、player 追玩家、flank 繞到側面再攻擊、wander 到處亂逛
+  function tkTileCost(g, tc, tr) { // 以 16px 為一格：0 = 不能走；1 = 空地；磚牆要先打掉，成本較高
+    var r, c, bricks = 0, v;
+    for (r = tr * 2; r < tr * 2 + 2; r++) for (c = tc * 2; c < tc * 2 + 2; c++) {
+      v = g.grid[r][c]; if (v === 2 || v === 3 || v === 4) return 0; if (v === 1) bricks++;
+    }
+    return bricks ? 2 + bricks : 1;
+  }
+  function tkPath(g, fc, fr, gc, gr) { // Dijkstra（13x13 很小，隨時重算也不吃力）
+    var dist = {}, prev = {}, open = [[0, fc, fr]], k, cur, d, nc, nr, cost, nd, idx;
+    dist[fr * 13 + fc] = 0;
+    while (open.length) {
+      idx = 0; for (k = 1; k < open.length; k++) if (open[k][0] < open[idx][0]) idx = k;
+      cur = open.splice(idx, 1)[0];
+      if (cur[1] === gc && cur[2] === gr) break;
+      if (cur[0] > dist[cur[2] * 13 + cur[1]]) continue;
+      for (d = 0; d < 4; d++) {
+        nc = cur[1] + TK_DX[d]; nr = cur[2] + TK_DY[d];
+        if (nc < 0 || nr < 0 || nc > 12 || nr > 12) continue;
+        cost = (nc === gc && nr === gr && g.grid[nr * 2][nc * 2] === 4) ? 1 : tkTileCost(g, nc, nr); if (!cost) continue;
+        nd = cur[0] + cost + (Math.random() * 0.4); k = nr * 13 + nc;
+        if (dist[k] === undefined || nd < dist[k]) { dist[k] = nd; prev[k] = cur[2] * 13 + cur[1]; open.push([nd, nc, nr]); }
+      }
+    }
+    var key = gr * 13 + gc; if (dist[key] === undefined) return null;
+    var out = []; while (key !== undefined && key !== fr * 13 + fc) { out.unshift([key % 13, Math.floor(key / 13)]); key = prev[key]; }
+    return out;
+  }
+  function tkClearLine(g, x0, y0, x1, y1) { // 兩點之間（同一欄或同一列）有沒有鋼牆／磚牆擋住
+    var dx = Math.sign(x1 - x0), dy = Math.sign(y1 - y0), x = x0, y = y0, n = 0;
+    while ((Math.abs(x - x1) > 4 || Math.abs(y - y1) > 4) && n++ < 60) {
+      x += dx * 4; y += dy * 4;
+      var v = tkSolidAt(g.grid, x, y); if (v === 1 || v === 2) return false;
+    }
+    return true;
+  }
+  function tkEnemyInit(g, e) {
+    var mix = Math.random(), st = g.stage, hasBase = g.enemies.some(function (q) { return q !== e && q.mode === "base"; });
+    var wBase = hasBase ? 0 : 0.1 + st * 0.04, wPlayer = 0.3 + st * 0.05, wFlank = 0.2;
+    if (e.type === 1) wPlayer += 0.25; if (e.type === 2) wBase += hasBase ? 0 : 0.1; if (e.type === 3) wPlayer += 0.2;
+    var tot = wBase + wPlayer + wFlank + 0.25, r = Math.random() * tot;
+    e.mode = r < wBase ? "base" : r < wBase + wPlayer ? "player" : r < wBase + wPlayer + wFlank ? "flank" : "wander";
+    e.react = 0.15 + Math.random() * 0.5 - st * 0.05;   // 反應時間
+    e.aim = 0.35 + Math.random() * 0.4 + st * 0.05;                  // 瞄準準度（有 LOS 時開火的機率）
+    e.sp *= 0.9 + Math.random() * 0.2;
+    e.path = null; e.repath = 0; e.goal = null; e.modeT = 0; e.dodgeT = 0; e.seeT = 0; e.stuck = 0; e.fireT = 0.8 + Math.random() * 1.4;
+  }
+  function tkEnemyGoal(g, e) {
+    var p = g.player, pc = Math.max(0, Math.min(12, Math.round((p.x) / 16))), pr = Math.max(0, Math.min(12, Math.round((p.y) / 16)));
+    if (e.mode === "base") return [6, 12];
+    if (e.mode === "player" && p.alive) return [pc, pr];
+    if (e.mode === "flank") {
+      if (!e.flankGoal || (Math.abs(e.x / 16 - e.flankGoal[0]) < 0.6 && Math.abs(e.y / 16 - e.flankGoal[1]) < 0.6)) {
+        e.flankGoal = e.flankStage ? [6, 12] : [Math.random() < 0.5 ? 1 : 11, 8 + Math.floor(Math.random() * 3)];
+        if (e.flankStage) e.mode = "base"; else e.flankStage = 1;
+      }
+      return e.flankGoal;
+    }
+    if (!e.wanderGoal || Math.abs(e.x / 16 - e.wanderGoal[0]) < 0.6 && Math.abs(e.y / 16 - e.wanderGoal[1]) < 0.6 || Math.random() < 0.01) {
+      e.wanderGoal = [Math.floor(Math.random() * 13), 2 + Math.floor(Math.random() * 10)];
+      if (!tkTileCost(g, e.wanderGoal[0], e.wanderGoal[1])) e.wanderGoal = [6, 5];
+    }
+    return e.wanderGoal;
+  }
+  function tkEnemyAI(g, e, dt) {
+    var p = g.player, i, b, moved = 0;
+    e.fireT -= dt; e.repath -= dt; e.dodgeT -= dt; e.modeT += dt;
+    if (e.mode === "base" && e.modeT > 14) { e.mode = Math.random() < 0.5 ? "player" : "wander"; e.modeT = 0; e.path = null; } // 直攻基地的敵人過一陣子會改變主意
+    var ex = e.x + 8, ey = e.y + 8;
+    // 1) 閃躲：有玩家子彈朝自己飛來，反應時間過後橫向閃開
+    if (e.dodgeT <= 0) {
+      for (i = 0; i < g.bullets.length; i++) {
+        b = g.bullets[i]; if (b.own !== "p") continue;
+        var inCol = b.dir % 2 === 0 && Math.abs(b.x - ex) < 9, inRow = b.dir % 2 === 1 && Math.abs(b.y - ey) < 9;
+        var ahead = (b.dir === 0 && b.y > ey) || (b.dir === 2 && b.y < ey) || (b.dir === 1 && b.x < ex) || (b.dir === 3 && b.x > ex);
+        if ((inCol || inRow) && ahead && Math.abs(b.x - ex) + Math.abs(b.y - ey) < 64) {
+          e.seeT += dt;
+          if (e.seeT > e.react && Math.random() < 0.55 + e.aim * 0.2) {
+            var sides = b.dir % 2 === 0 ? [1, 3] : [0, 2]; if (Math.random() < 0.5) sides.reverse();
+            e.dodgeDir = sides[0]; e.dodgeT = 0.35; e.seeT = 0; break;
+          }
+        }
+      }
+    }
+    if (e.dodgeT > 0 && e.dodgeDir !== undefined) {
+      var rr = tkMove(g, e, e.dodgeDir, e.sp * 1.3 * dt);
+      if (rr < 0) { e.dodgeDir = (e.dodgeDir + 2) % 4; }
+      return;
+    }
+    // 2) 看到玩家／基地就轉向瞄準並開火（有反應時間，不是每輛都一樣）
+    var sees = null;
+    if (p.alive && p.inv <= 0 || (p.alive && Math.abs(p.x - e.x) < 30)) {
+      if (Math.abs(p.x - e.x) < 10 && tkClearLine(g, ex, ey, p.x + 8, p.y + 8)) sees = p.y > e.y ? 2 : 0;
+      else if (Math.abs(p.y - e.y) < 10 && tkClearLine(g, ex, ey, p.x + 8, p.y + 8)) sees = p.x > e.x ? 1 : 3;
+    }
+    if (!sees && g.baseAlive && Math.abs(e.x - 96) < 10 && e.y < 192 && tkClearLine(g, ex, ey, 104, 200)) sees = 2;
+    if (sees !== null) {
+      e.seeT += dt;
+      if (e.seeT > e.react) {
+        if (e.dir !== sees) { var t0 = e.dir; tkMove(g, e, sees, 0); }
+        if (e.dir === sees && e.fireT <= 0 && Math.random() < e.aim) { tkFire(g, e, "e"); e.fireT = (sees === 2 && Math.abs(e.x - 96) < 10 && e.y > 100 ? 1.4 : 0.5) + Math.random() * 1.0; }
+        if (e.mode === "player" || e.mode === "base") { if (Math.random() < 0.4) return; } // 咬住目標：先停下來射擊
+      }
+    } else e.seeT = Math.max(0, e.seeT - dt);
+    // 3) 沿著路徑前進（磚牆擋路就先轟開）
+    var tc = Math.max(0, Math.min(12, Math.round(e.x / 16))), tr = Math.max(0, Math.min(12, Math.round(e.y / 16)));
+    if (!e.path || e.repath <= 0 || !e.path.length) {
+      var gl = tkEnemyGoal(g, e); e.path = tkPath(g, tc, tr, gl[0], gl[1]); e.repath = 0.6 + Math.random() * 0.5;
+      if (!e.path) { e.repath = 0.4; e.mode = e.mode === "wander" ? "player" : "wander"; e.wanderGoal = null; return; }
+      if (!e.path.length) { e.wanderGoal = null; e.flankGoal = null; e.repath = 0.3; if (e.fireT <= 0) { tkFire(g, e, "e"); e.fireT = 0.8; } return; }
+    }
+    var nx = e.path[0];
+    if (nx[0] === tc && nx[1] === tr) { e.path.shift(); if (!e.path.length) { e.repath = 0; return; } nx = e.path[0]; }
+    var d = nx[0] > tc ? 1 : nx[0] < tc ? 3 : nx[1] > tr ? 2 : 0;
+    // 對齊格線（兩格寬的通道需要對準 16 像素）
+    if (d % 2 === 0) { var ax = Math.round(e.x / 16) * 16; if (Math.abs(ax - e.x) > 0.01 && !tkBlocked(g, e, ax, e.y)) e.x = ax; }
+    else { var ay = Math.round(e.y / 16) * 16; if (Math.abs(ay - e.y) > 0.01 && !tkBlocked(g, e, e.x, ay)) e.y = ay; }
+    var res = tkMove(g, e, d, e.sp * dt);
+    if (res < 0) {
+      e.stuck += dt;
+      if (e.dir === d && e.fireT <= 0) { tkFire(g, e, "e"); e.fireT = 0.4 + Math.random() * 0.5; } // 轟開前面的磚牆
+      if (e.stuck > 1.2) { e.stuck = 0; e.path = null; e.repath = 0; if (Math.random() < 0.5) e.mode = "wander"; }
+    } else e.stuck = 0;
+    if (e.fireT <= 0 && Math.random() < 0.004 && !(e.dir === 2 && Math.abs(e.x - 96) < 24 && e.y > 70 && e.mode !== "base")) { tkFire(g, e, "e"); e.fireT = 1.2 + Math.random() * 1.5; } // 偶爾的壓制射擊（不會亂打基地）
+  }
+
   function tkStep(g, dt) {
     var p = g.player, i, j, b, e;
     if (g.state === "ready") { g.t -= dt; if (g.t <= 0) g.state = "play"; return; }
@@ -5007,16 +5134,8 @@ var CFG = window.NANNAN_CONFIG || {};
     // 敵人行動
     for (i = 0; i < g.enemies.length; i++) {
       e = g.enemies[i];
-      if (e.spawn > 0) { e.spawn -= dt; continue; }
-      e.turn -= dt; e.fireT -= dt;
-      if (e.turn <= 0) {
-        var r = Math.random();
-        e.want = r < 0.32 ? 2 : r < 0.5 ? (e.x < 96 ? 1 : 3) : Math.floor(Math.random() * 4);
-        e.turn = 0.6 + Math.random() * 1.8;
-      }
-      var res = tkMove(g, e, e.want === undefined ? 2 : e.want, e.sp * dt);
-      if (res < 0) { e.turn = Math.min(e.turn, 0.1 + Math.random() * 0.3); if (Math.random() < 0.7) e.want = Math.floor(Math.random() * 4); }
-      if (e.fireT <= 0) { tkFire(g, e, "e"); e.fireT = 1.0 + Math.random() * 1.8; }
+      if (e.spawn > 0) { e.spawn -= dt; if (e.spawn <= 0) tkEnemyInit(g, e); continue; }
+      tkEnemyAI(g, e, dt);
     }
     // 子彈
     for (i = g.bullets.length - 1; i >= 0; i--) {
@@ -5104,7 +5223,7 @@ var CFG = window.NANNAN_CONFIG || {};
 
   function tkStart(stage, score, lives) {
     var L = tkLoadStage(stage);
-    var g = { stage: stage, grid: L.grid, queue: L.queue, enemies: [], bullets: [], fx: [], score: score || 0, lives: lives || 3, kills: 0, total: L.queue.length, baseAlive: true, baseHp: 3, state: "ready", t: 1.6, time: 0, spawnT: 0.3, spawnIdx: 0, endT: 0,
+    var g = { stage: stage, grid: L.grid, queue: L.queue, enemies: [], bullets: [], fx: [], score: score || 0, lives: lives || 3, kills: 0, total: L.queue.length, baseAlive: true, baseHp: 4, state: "ready", t: 1.6, time: 0, spawnT: 0.3, spawnIdx: 0, endT: 0,
       player: { x: 64, y: 192, dir: 0, alive: true, inv: 3, respawn: 0, bul: null, bsp: 130, trk: 0 } };
     tk.g = g; tk.ov.hidden = true; tk.stack = []; tk.fire = false;
     tkBeep(523, 0.1, "square", 0.04); setTimeout(function () { tkBeep(659, 0.1, "square", 0.04); }, 110); setTimeout(function () { tkBeep(784, 0.18, "square", 0.04); }, 220);
@@ -5162,7 +5281,7 @@ var CFG = window.NANNAN_CONFIG || {};
     if (g.baseAlive) {
       c.fillStyle = "#1d3b6b"; c.fillRect(0, 0, 16, 16); c.fillStyle = "#f5c443"; c.fillRect(1, 1, 14, 14); c.fillStyle = "#ba533c"; c.fillRect(2, 2, 12, 12);
       c.fillStyle = "#fff"; c.font = "bold 12px sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("楠", 8, 9);
-      c.fillStyle = "rgba(0,0,0," + ((3 - g.baseHp) * 0.22) + ")"; c.fillRect(1, 1, 14, 14);
+      c.fillStyle = "rgba(0,0,0," + ((4 - g.baseHp) * 0.18) + ")"; c.fillRect(1, 1, 14, 14);
       c.fillStyle = "#4cd964"; for (var hp = 0; hp < g.baseHp; hp++) c.fillRect(2 + hp * 5, 14, 4, 1.5);
     } else { c.fillStyle = "#3a3f46"; c.fillRect(1, 9, 14, 7); c.fillRect(4, 5, 8, 5); c.fillStyle = "#6f7780"; c.fillRect(3, 11, 3, 2); c.fillRect(10, 12, 3, 2); }
     c.restore();
@@ -5203,6 +5322,7 @@ var CFG = window.NANNAN_CONFIG || {};
     if (tk) return;
     gmTank.innerHTML = ""; gmTank.hidden = false;
     var wrap = mk("div", "tk-wrap", "", gmTank);
+    wrap.addEventListener("contextmenu", function (e) { e.preventDefault(); });
     var top = mk("div", "tk-top", "", wrap);
     mk("span", "", "🎖 楠楠坦克大戰", top);
     var mu = mk("button", "", tkMute ? "🔇" : "🔊", top); mu.type = "button";
@@ -5213,6 +5333,7 @@ var CFG = window.NANNAN_CONFIG || {};
     var ov = mk("div", "tk-ov", "", stage); ov.hidden = true;
     mk("div", "tk-help", "方向鍵／WASD 移動　空白鍵／J 開火　守住「楠」字徽章，消滅 20 輛敵方坦克", wrap);
     var pad = mk("div", "tk-pad", "", wrap);
+    pad.addEventListener("touchstart", function (e) { e.preventDefault(); }, { passive: false });
     var dp = mk("div", "tk-dpad", "", pad), fb = mk("button", "tk-fire", "開火", pad); fb.type = "button";
     var ctx = cv.getContext("2d"); ctx.imageSmoothingEnabled = false;
     tk = { g: null, ov: ov, stack: [], fire: false, closed: false, last: performance.now() };
@@ -5552,6 +5673,7 @@ var CFG = window.NANNAN_CONFIG || {};
     if (bm || tk) return;
     gmBomb.innerHTML = ""; gmBomb.hidden = false;
     var wrap = mk("div", "tk-wrap", "", gmBomb);
+    wrap.addEventListener("contextmenu", function (e) { e.preventDefault(); });
     var top = mk("div", "tk-top", "", wrap);
     mk("span", "", "💣 楠楠爆爆", top);
     var mu = mk("button", "", tkMute ? "🔇" : "🔊", top); mu.type = "button";
@@ -5563,6 +5685,7 @@ var CFG = window.NANNAN_CONFIG || {};
     var ov = mk("div", "tk-ov", "", stage); ov.hidden = true;
     mk("div", "tk-help", "方向鍵／WASD 移動　空白鍵／J 放炸彈　撿道具變強：🔥爆炸更遠 💣多放一顆 👟跑更快", wrap);
     var pad = mk("div", "tk-pad", "", wrap);
+    pad.addEventListener("touchstart", function (e) { e.preventDefault(); }, { passive: false });
     var dp = mk("div", "tk-dpad", "", pad), fb = mk("button", "tk-fire", "炸彈", pad); fb.type = "button";
     var ctx = cv.getContext("2d"); ctx.imageSmoothingEnabled = false;
     bm = { g: null, ov: ov, stack: [], fire: false, closed: false, last: performance.now() };
